@@ -316,6 +316,14 @@
             user-select: none;
         }
 
+        /* White outline keeps numbers readable on multicoloured cells */
+        .cell-text.outlined {
+            stroke: white;
+            stroke-width: 4px;
+            stroke-linejoin: round;
+            paint-order: stroke;
+        }
+
         /* =========================
            ANSWER INPUT
            ========================= */
@@ -572,6 +580,8 @@
                 <button class="scheme-btn" data-scheme="candy">Candy</button>
                 <button class="scheme-btn" data-scheme="slate">Slate</button>
                 <button class="scheme-btn" data-scheme="rainbow">Rainbow</button>
+                <button class="scheme-btn" data-scheme="mia">Mia</button>
+                <button class="scheme-btn" data-scheme="random">Random</button>
 
             </div>
 
@@ -741,18 +751,102 @@
             outerText: "#263238",
             border: "#263238"
         },
+        /*
+         * Schemes with a cellFill function colour
+         * each cell separately. It returns a colour,
+         * or "rainbow" for a rainbow gradient.
+         */
         rainbow: {
-            inner: "#7b1fa2",
-            middle: "#ff7043",
-            outer: "#fff9c4",
-            innerText: "#ffffff",
-            middleText: "#3e1a00",
-            outerText: "#4a148c",
+            cellFill: function() {
+                return "rainbow";
+            },
+            innerText: "#222222",
+            middleText: "#222222",
+            outerText: "#222222",
             border: "#4a148c"
+        },
+        mia: {
+            cellFill: miaFill,
+            innerText: "#4a148c",
+            middleText: "#4a148c",
+            outerText: "#4a148c",
+            border: "#6a1b9a"
+        },
+        random: {
+            cellFill: function(ring, i) {
+                return randomColours[ring][i];
+            },
+            innerText: "#222222",
+            middleText: "#222222",
+            outerText: "#222222",
+            border: "#333333"
         }
     };
 
+    var MAX_SEGMENTS = 8;
+
+    var RAINBOW_COLOURS = [
+        "#ff5252", "#ff9800", "#ffeb3b",
+        "#4caf50", "#29b6f6", "#ab47bc"
+    ];
+
+    var MIA_COLOURS = [
+        "#ff80c0", "#b388ff", "#90dcff", "rainbow"
+    ];
+
     var selectedScheme = "ocean";
+
+    var randomColours = makeRandomColours();
+
+
+    /*
+     * Rings are numbered 0 (inner) to 2 (outer).
+     * Each ring starts one colour further on, so
+     * touching cells never share a colour.
+     */
+    function miaFill(ring, i) {
+
+        /*
+         * With 5 segments the last cell would match
+         * the first one next to it.
+         */
+        if (i === segmentCount - 1 &&
+            i % MIA_COLOURS.length === 0) {
+
+            i = 2;
+        }
+
+        return MIA_COLOURS[(i + ring) % MIA_COLOURS.length];
+    }
+
+
+    function makeRandomColours() {
+
+        return [0, 1, 2].map(function(ring) {
+
+            var colours = [];
+
+            for (var i = 0; i < MAX_SEGMENTS; i++) {
+
+                /*
+                 * The outer ring skips yellow and green,
+                 * which mean "selected" and "correct".
+                 */
+                var hue = ring === 2
+                    ? 180 + Math.random() * 200
+                    : Math.random() * 360;
+
+                var lightness = 60 + Math.random() * 20;
+
+                colours.push(
+                    "hsl(" + Math.round(hue % 360) + ", 90%, " +
+                    Math.round(lightness) + "%)"
+                );
+            }
+
+            return colours;
+        });
+    }
 
 
     /*
@@ -877,6 +971,31 @@
     }
 
 
+    /*
+     * Rainbow running across one cell, from its
+     * start edge to its end edge.
+     */
+    function rainbowGradient(id, r1, r2, startAngle, endAngle) {
+
+        var midR = (r1 + r2) / 2;
+        var from = polarToXY(CENTER_X, CENTER_Y, midR, startAngle);
+        var to = polarToXY(CENTER_X, CENTER_Y, midR, endAngle);
+
+        return '<linearGradient id="' + id + '" ' +
+            'gradientUnits="userSpaceOnUse" ' +
+            'x1="' + from.x + '" y1="' + from.y + '" ' +
+            'x2="' + to.x + '" y2="' + to.y + '">' +
+            RAINBOW_COLOURS.map(function(colour, i) {
+
+                return '<stop offset="' +
+                    i / (RAINBOW_COLOURS.length - 1) +
+                    '" stop-color="' + colour + '"/>';
+
+            }).join("") +
+            '</linearGradient>';
+    }
+
+
     function textPosition(cx, cy, r1, r2, startAngle, endAngle) {
 
         var midAngle = (startAngle + endAngle) / 2;
@@ -980,12 +1099,55 @@
         var scheme = COLOUR_SCHEMES[selectedScheme];
         var angleStep = 360 / segmentCount;
 
+        var textClass =
+            scheme.cellFill ? "cell-text outlined" : "cell-text";
+
         var html = "";
+
+        /*
+         * Fill for one cell, adding its gradient to
+         * the SVG first if it needs one.
+         */
+        function cellFill(ring, i, r1, r2, startAngle, endAngle) {
+
+            if (!scheme.cellFill) {
+
+                return [
+                    scheme.inner, scheme.middle, scheme.outer
+                ][ring];
+            }
+
+            var fill = scheme.cellFill(ring, i);
+
+            if (fill !== "rainbow") {
+                return fill;
+            }
+
+            var id = "rainbow-" + ring + "-" + i;
+
+            html += rainbowGradient(
+                id, r1, r2, startAngle, endAngle
+            );
+
+            return "url(#" + id + ")";
+        }
 
         for (var i = 0; i < segmentCount; i++) {
 
             var startAngle = i * angleStep;
             var endAngle = (i + 1) * angleStep;
+
+            var innerFill = cellFill(
+                0, i, INNER_R1, INNER_R2, startAngle, endAngle
+            );
+
+            var middleFill = cellFill(
+                1, i, MIDDLE_R1, MIDDLE_R2, startAngle, endAngle
+            );
+
+            var outerFill = cellFill(
+                2, i, OUTER_R1, OUTER_R2, startAngle, endAngle
+            );
 
             /*
              * Inner ring segment
@@ -999,7 +1161,7 @@
 
             html +=
                 '<path d="' + innerPath + '" ' +
-                'fill="' + scheme.inner + '" ' +
+                'fill="' + innerFill + '" ' +
                 'stroke="' + scheme.border + '" ' +
                 'stroke-width="2"/>';
 
@@ -1015,7 +1177,7 @@
                 'text-anchor="middle" ' +
                 'dominant-baseline="central" ' +
                 'fill="' + scheme.innerText + '" ' +
-                'class="cell-text" ' +
+                'class="' + textClass + '" ' +
                 'font-size="20">' +
                 questions[i].inner +
                 '</text>';
@@ -1033,7 +1195,7 @@
 
             html +=
                 '<path d="' + middlePath + '" ' +
-                'fill="' + scheme.middle + '" ' +
+                'fill="' + middleFill + '" ' +
                 'stroke="' + scheme.border + '" ' +
                 'stroke-width="2"/>';
 
@@ -1049,7 +1211,7 @@
                 'text-anchor="middle" ' +
                 'dominant-baseline="central" ' +
                 'fill="' + scheme.middleText + '" ' +
-                'class="cell-text" ' +
+                'class="' + textClass + '" ' +
                 'font-size="18">' +
                 questions[i].middle +
                 '</text>';
@@ -1065,7 +1227,6 @@
                 startAngle, endAngle
             );
 
-            var outerFill = scheme.outer;
             var extraClass = "segment-outer";
 
             if (userAnswers[i] !== null &&
@@ -1111,7 +1272,7 @@
                 'text-anchor="middle" ' +
                 'dominant-baseline="central" ' +
                 'fill="' + scheme.outerText + '" ' +
-                'class="cell-text" ' +
+                'class="' + textClass + '" ' +
                 'font-size="20" ' +
                 'pointer-events="none">' +
                 displayText +
@@ -1545,6 +1706,13 @@
     function setScheme(scheme) {
 
         selectedScheme = scheme;
+
+        /*
+         * Every press of Random gives new colours.
+         */
+        if (scheme === "random") {
+            randomColours = makeRandomColours();
+        }
 
         saveState();
 
